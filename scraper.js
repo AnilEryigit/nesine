@@ -187,8 +187,21 @@ async function syncNesineBulletin(dateScope = 'all') {
 
     const { movements, hasMovement } = computeMovements(initialOdds, odds);
 
-    // Analyze current odds AND preserve any previously locked şike signals
-    const currentAnalysis = analyzeMatch(
+    // Analyze strictly on OPENING (initialOdds) so signals follow opening-odds strategy
+    const openingAnalysis = analyzeMatch(
+      {
+        ms1: initialOdds.ms1,
+        msX: initialOdds.msX,
+        ms2: initialOdds.ms2,
+        plus6: initialOdds.plus6,
+        ust25: initialOdds.ust25,
+        kgVar: initialOdds.kgVar,
+        iyKgVar: initialOdds.iyKgVar,
+      },
+      notebook
+    );
+
+    const liveAnalysis = analyzeMatch(
       {
         ms1: odds.ms1,
         msX: odds.msX,
@@ -201,9 +214,9 @@ async function syncNesineBulletin(dateScope = 'all') {
       notebook
     );
 
-    const lockedSignals = mergeLockedSignals(prev?.lockedSignals, currentAnalysis.signals);
-    const isCurrentSignal = currentAnalysis.signals.length > 0;
-    const keptViaLock = lockedSignals.length > 0 && !isCurrentSignal;
+    const lockedSignals = mergeLockedSignals(prev?.lockedSignals, openingAnalysis.signals);
+    const isLiveMatch = liveAnalysis.signals.length > 0;
+    const keptViaLock = lockedSignals.length > 0 && !isLiveMatch;
 
     const lg = leagueMap.get(e.LC) || { name: '-', cc: '' };
     const leagueLabel = lg.cc ? `${lg.cc} • ${lg.name}` : lg.name;

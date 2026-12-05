@@ -593,6 +593,26 @@ tbody th {
   border: 1px solid var(--signal-border);
 }
 
+.signal-tag--biyolist {
+  background: var(--signal-bg);
+  color: var(--signal-text);
+  border-color: var(--signal-border);
+}
+
+.signal-tag--yeni {
+  background: #e0f2fe;
+  color: #075985;
+  border-color: #0284c7;
+}
+
+@media (prefers-color-scheme: dark) {
+  .signal-tag--yeni {
+    background: #0c2d48;
+    color: #7dd3fc;
+    border-color: #0ea5e9;
+  }
+}
+
 .signal-list {
   display: flex;
   flex-wrap: wrap;

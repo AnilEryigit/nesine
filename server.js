@@ -14,8 +14,8 @@ let isSyncing = false;
 function buildEnrichedMatches(cache) {
   const notebook = getAllNotebookMatches();
   return (cache.matches || []).map((m) => {
-    const o = m.odds || {};
-    const liveAnalysis = analyzeMatch(
+    const o = m.initialOdds || m.odds || {};
+    const openingAnalysis = analyzeMatch(
       {
         ms1: o.ms1,
         msX: o.msX,
@@ -29,12 +29,12 @@ function buildEnrichedMatches(cache) {
     );
 
     const locked = m.lockedSignals || [];
-    const mergedSignals = locked.length > 0 ? locked : liveAnalysis.signals;
+    const mergedSignals = locked.length > 0 ? locked : openingAnalysis.signals;
 
     return {
       ...m,
       analysis: {
-        ...liveAnalysis,
+        ...openingAnalysis,
         signals: mergedSignals,
         isSignal: mergedSignals.length > 0,
         keptViaLock: Boolean(m.keptViaLock),

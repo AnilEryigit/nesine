@@ -155,7 +155,11 @@ function getFilteredMatches() {
     if (state.selectedDate !== 'all' && m.dateStr !== state.selectedDate) return false;
     if (state.activeTab === 'signals' && !m.analysis?.isSignal) return false;
 
-    if (state.preset === '190') {
+    if (state.preset === 'biyolist') {
+      if (!m.analysis?.signals?.some((s) => s.strategy === 'biyolist')) return false;
+    } else if (state.preset === 'yeni') {
+      if (!m.analysis?.signals?.some((s) => s.strategy === 'yeni')) return false;
+    } else if (state.preset === '190') {
       if (!m.analysis?.signals?.some((s) => s.code === '190_200')) return false;
     } else if (state.preset === '210') {
       if (!m.analysis?.signals?.some((s) => s.code === 'CALISAN_210')) return false;
@@ -308,7 +312,8 @@ function renderBulletinTable() {
       wrap.className = 'signal-list';
       for (const sig of m.analysis.signals) {
         const badge = document.createElement('span');
-        badge.className = 'signal-tag';
+        const stratClass = sig.strategy === 'yeni' ? 'signal-tag--yeni' : 'signal-tag--biyolist';
+        badge.className = `signal-tag ${stratClass}`;
         badge.textContent = sig.label;
         if (sig.hint) badge.title = sig.hint;
         wrap.appendChild(badge);
@@ -400,7 +405,8 @@ function openMatchModal(m) {
   if (m.analysis?.signals?.length) {
     for (const sig of m.analysis.signals) {
       const p = document.createElement('p');
-      p.className = 'signal-tag';
+      const stratClass = sig.strategy === 'yeni' ? 'signal-tag--yeni' : 'signal-tag--biyolist';
+      p.className = `signal-tag ${stratClass}`;
       p.textContent = `🎯 ${sig.label} — ${sig.hint}`;
       els.modalBody.appendChild(p);
     }
@@ -634,7 +640,7 @@ async function refreshFromMackolik() {
 
 els.refreshBtn.addEventListener('click', refreshFromMackolik);
 
-const LOCAL_TRACK_KEY = 'nesine_radar_track_v1';
+const LOCAL_TRACK_KEY = 'nesine_radar_track_v2';
 const LOCAL_NB_KEY = 'nesine_radar_custom_nb_v1';
 const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar', 'iyKgVar'];
 
@@ -664,6 +670,7 @@ function mergeClientTracking(matches) {
     const o = m.odds || {};
     let rec = track[m.key];
     if (!rec) {
+      // Lock opening odds AND opening signals on first sight
       rec = {
         utcMs: m.utcMs,
         initialOdds: m.initialOdds || { ...o },
@@ -675,14 +682,6 @@ function mergeClientTracking(matches) {
       for (const f of TRACKED_FIELDS) {
         if (rec.initialOdds[f] == null && o[f] != null) {
           rec.initialOdds[f] = o[f];
-          changed = true;
-        }
-      }
-      const existingCodes = new Set((rec.lockedSignals || []).map((s) => s.code));
-      for (const s of m.analysis?.signals || []) {
-        if (!existingCodes.has(s.code)) {
-          rec.lockedSignals.push(s);
-          existingCodes.add(s.code);
           changed = true;
         }
       }
@@ -705,7 +704,7 @@ function mergeClientTracking(matches) {
     }
 
     const liveSignals = m.analysis?.signals || [];
-    const locked = rec.lockedSignals?.length ? rec.lockedSignals : liveSignals;
+    const locked = Array.isArray(rec.lockedSignals) ? rec.lockedSignals : liveSignals;
     const keptViaLock = Boolean(m.analysis?.keptViaLock) || (locked.length > 0 && liveSignals.length === 0);
 
     return {
