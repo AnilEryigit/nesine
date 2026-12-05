@@ -52,41 +52,102 @@ function computeSimilarity(live, nb) {
   return Math.max(0, Math.round((1 - weightedDist / 1.8) * 100));
 }
 
-export function analyzeMatch(match) {
-  const { ms1, msX, ms2 } = match;
-  if (!ms1 || !msX || !ms2) {
-    return { signals: [], isSignal: false, bestSimilarity: 0, topMatches: [] };
-  }
-
-  const fav = Math.min(ms1, ms2);
-  const dog = Math.max(ms1, ms2);
-  const favSide = ms1 <= ms2 ? '1' : '2';
+export function analyzeMatch(odds) {
+  const { ms1, msX, ms2, ust25, kgVar, iyKgVar } = odds || {};
   const signals = [];
 
-  if (fav >= 1.90 && fav <= 2.00 && msX >= 2.80 && msX <= 3.65 && dog >= 2.50 && dog <= 3.65) {
+  if (ms1 && msX && ms2) {
+    const fav = Math.min(ms1, ms2);
+    const dog = Math.max(ms1, ms2);
+    const favSide = ms1 <= ms2 ? '1' : '2';
+
+    // Defter Grubu 1: 1.90 - 2.00 Şikesi
+    if (fav >= 1.90 && fav <= 2.00 && msX >= 2.80 && msX <= 3.65 && dog >= 2.50 && dog <= 3.65) {
+      signals.push({
+        code: '190_200',
+        label: '1.90 - 2.00 → MS & KGV / +6',
+        side: favSide,
+        hint: 'Defter 1.90-2.00 Şikesi: KG Var, 3.5/4.5 Üst, +6 Gol Adayı',
+      });
+    }
+
+    // Defter Grubu 2: Çalışan Oranlar (2.03 - 2.20)
+    if (fav >= 2.03 && fav <= 2.20 && msX >= 3.00 && msX <= 3.25 && dog >= 2.48 && dog <= 2.75) {
+      signals.push({
+        code: 'CALISAN_210',
+        label: '2.10 - 2.18 → MS & KGV / 2-1',
+        side: favSide,
+        hint: 'Çalışan Oranlar: Taraf + KG Var, Yüksek Skor & İY/MS (2/1-1/2)',
+      });
+    }
+
+    // Kural 2: MS 1 veya MS 2 oranı 4.00 - 4.70 -> KG VAR OLUR
+    if ((ms1 >= 4.00 && ms1 <= 4.70) || (ms2 >= 4.00 && ms2 <= 4.70)) {
+      const side = ms1 >= 4.00 && ms1 <= 4.70 ? 'Ev (4.00-4.70)' : 'Dep (4.00-4.70)';
+      signals.push({
+        code: 'MS_400_470_KGV',
+        label: '4.00-4.70 → KG Var',
+        hint: `${side} galibiyet oranı 4.00-4.70 aralığında -> KG Var Olur`,
+      });
+    }
+
+    // Kural 5: MS 1 veya MS 2 oranı 1.20 - 1.30 -> O takım İY en az 1 gol atar
+    if ((ms1 >= 1.20 && ms1 <= 1.30) || (ms2 >= 1.20 && ms2 <= 1.30)) {
+      const teamLabel = ms1 >= 1.20 && ms1 <= 1.30 ? 'Ev Sahibi' : 'Deplasman';
+      signals.push({
+        code: 'MS_120_130_IY1',
+        label: `1.20-1.30 → ${teamLabel} İY 1+ Gol`,
+        hint: `${teamLabel} oranı 1.20-1.30 -> İlk Yarı En Az 1 Gol Atar`,
+      });
+    }
+
+    // Kural 6: MS 1 veya MS 2 oranı 1.40 - 1.50 -> O takım 90 dk en az 2 gol atar
+    if ((ms1 >= 1.40 && ms1 <= 1.50) || (ms2 >= 1.40 && ms2 <= 1.50)) {
+      const teamLabel = ms1 >= 1.40 && ms1 <= 1.50 ? 'Ev Sahibi' : 'Deplasman';
+      signals.push({
+        code: 'MS_140_150_90DK2',
+        label: `1.40-1.50 → ${teamLabel} 2+ Gol`,
+        hint: `${teamLabel} oranı 1.40-1.50 -> 90 Dakikada En Az 2 Gol Atar`,
+      });
+    }
+  }
+
+  // Kural 1: 2.5 Üst (1.20-1.30) VE KG Var (1.20-1.30) -> İY 1.5 ÜST
+  if (ust25 >= 1.20 && ust25 <= 1.30 && kgVar >= 1.20 && kgVar <= 1.30) {
     signals.push({
-      code: '190_200',
-      label: '1.90 - 2.00 Şikesi',
-      side: favSide,
-      hint: 'KG Var / 4.5+ Üst / +6 Gol Adayı',
+      code: 'IY15_UST_COMBO',
+      label: '2.5Ü & KGV (1.20-1.30) → İY 1.5 Üst',
+      hint: `2.5 Üst (${ust25.toFixed(2)}) ve KG Var (${kgVar.toFixed(2)}) 1.20-1.30 -> İlk Yarı 1.5 Üst Biter`,
     });
   }
 
-  if (fav >= 2.03 && fav <= 2.20 && msX >= 3.00 && msX <= 3.25 && dog >= 2.48 && dog <= 2.75) {
+  // Kural 3: İlk Yarı KG Var (2.60-2.90) -> İY 1.5 ÜST
+  if (iyKgVar >= 2.60 && iyKgVar <= 2.90) {
     signals.push({
-      code: 'CALISAN_210',
-      label: 'Çalışan Oranlar (2.10-2.18)',
-      side: favSide,
-      hint: 'Yüksek Skor & İY/MS (2/1 - 1/2) Adayı',
+      code: 'IY_KGV_260_290',
+      label: 'İY KGV (2.60-2.90) → İY 1.5 Üst',
+      hint: `İlk Yarı KG Var (${iyKgVar.toFixed(2)}) 2.60-2.90 -> İlk Yarı 1.5 Üst Biter`,
     });
   }
 
-  const topMatches = NOTEBOOK_MATCHES.map((nb) => ({
-    ...nb,
-    similarity: computeSimilarity(match, nb),
-  }))
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, 3);
+  // Kural 4: 2.5 Üst ile KG Var aynı veya çok yakın (<= 0.03 fark) -> 2.5 ÜST
+  if (ust25 && kgVar && Math.abs(ust25 - kgVar) <= 0.03) {
+    signals.push({
+      code: 'UST25_KGV_YAKIN',
+      label: '2.5Ü ≈ KGV → 2.5 Üst',
+      hint: `2.5 Üst (${ust25.toFixed(2)}) ile KG Var (${kgVar.toFixed(2)}) eşit/yakın -> 2.5 Üst Biter`,
+    });
+  }
+
+  const topMatches =
+    ms1 && msX && ms2
+      ? NOTEBOOK_MATCHES.map((nb) => ({
+          ...nb,
+          similarity: computeSimilarity(odds, nb),
+        }))
+          .sort((a, b) => b.similarity - a.similarity)
+          .slice(0, 3)
+      : [];
 
   const bestSimilarity = topMatches[0]?.similarity ?? 0;
 
@@ -94,7 +155,6 @@ export function analyzeMatch(match) {
     signals.push({
       code: 'HIGH_SIM',
       label: `Defter Eşleşmesi (%${bestSimilarity})`,
-      side: favSide,
       hint: `${topMatches[0].match} (${topMatches[0].score}) oranına çok yakın`,
     });
   }
@@ -125,6 +185,7 @@ function extractMarkets(maList) {
   let plus6 = null;
   let ust45 = null;
   let kgVar = null;
+  let iyKgVar = null;
 
   for (const m of maList || []) {
     const oca = m.OCA || [];
@@ -141,12 +202,14 @@ function extractMarkets(maList) {
       ust45 = byN(2);
     } else if (m.MTID === 38) {
       kgVar = byN(1);
+    } else if (m.MTID === 452) {
+      iyKgVar = byN(1);
     } else if (m.MTID === 43) {
       plus6 = byN(4);
     }
   }
 
-  return { ms1, msX, ms2, alt25, ust25, plus6, ust45, kgVar };
+  return { ms1, msX, ms2, alt25, ust25, plus6, ust45, kgVar, iyKgVar };
 }
 
 export async function fetchNesineLivePayload() {

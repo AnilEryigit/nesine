@@ -13,7 +13,7 @@ const HEADERS = {
   Origin: 'https://www.nesine.com',
 };
 
-const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar'];
+const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar', 'iyKgVar'];
 
 function toOdd(val) {
   const num = Number(val);
@@ -63,6 +63,7 @@ function extractMarkets(maList) {
   let plus6 = null;
   let ust45 = null;
   let kgVar = null;
+  let iyKgVar = null;
 
   for (const m of maList || []) {
     const oca = m.OCA || [];
@@ -79,12 +80,14 @@ function extractMarkets(maList) {
       ust45 = byN(2);
     } else if (m.MTID === 38) {
       kgVar = byN(1);
+    } else if (m.MTID === 452) {
+      iyKgVar = byN(1);
     } else if (m.MTID === 43) {
       plus6 = byN(4);
     }
   }
 
-  return { ms1, msX, ms2, alt25, ust25, plus6, ust45, kgVar };
+  return { ms1, msX, ms2, alt25, ust25, plus6, ust45, kgVar, iyKgVar };
 }
 
 function computeMovements(initialOdds, currentOdds) {
@@ -186,7 +189,15 @@ async function syncNesineBulletin(dateScope = 'all') {
 
     // Analyze current odds AND preserve any previously locked şike signals
     const currentAnalysis = analyzeMatch(
-      { ms1: odds.ms1, msX: odds.msX, ms2: odds.ms2, plus6: odds.plus6 },
+      {
+        ms1: odds.ms1,
+        msX: odds.msX,
+        ms2: odds.ms2,
+        plus6: odds.plus6,
+        ust25: odds.ust25,
+        kgVar: odds.kgVar,
+        iyKgVar: odds.iyKgVar,
+      },
       notebook
     );
 

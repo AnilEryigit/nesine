@@ -159,6 +159,20 @@ function getFilteredMatches() {
       if (!m.analysis?.signals?.some((s) => s.code === '190_200')) return false;
     } else if (state.preset === '210') {
       if (!m.analysis?.signals?.some((s) => s.code === 'CALISAN_210')) return false;
+    } else if (state.preset === 'iy15') {
+      if (!m.analysis?.signals?.some((s) => s.code === 'IY15_UST_COMBO' || s.code === 'IY_KGV_260_290'))
+        return false;
+    } else if (state.preset === 'kgv400') {
+      if (!m.analysis?.signals?.some((s) => s.code === 'MS_400_470_KGV')) return false;
+    } else if (state.preset === 'ust25kgv') {
+      if (!m.analysis?.signals?.some((s) => s.code === 'UST25_KGV_YAKIN')) return false;
+    } else if (state.preset === 'teamgoals') {
+      if (
+        !m.analysis?.signals?.some(
+          (s) => s.code === 'MS_120_130_IY1' || s.code === 'MS_140_150_90DK2'
+        )
+      )
+        return false;
     } else if (state.preset === 'plus6') {
       if (!o.plus6) return false;
     } else if (state.preset === 'moved') {
@@ -229,7 +243,7 @@ function renderBulletinTable() {
   if (list.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 10;
+    td.colSpan = 11;
     td.className = 'empty-cell';
     td.textContent =
       state.activeTab === 'signals'
@@ -282,21 +296,30 @@ function renderBulletinTable() {
     // 8: KG Var
     tr.appendChild(buildOddCell('KG Var', o.kgVar, mv.kgVar));
 
-    // 9: Şike / Benzerlik
+    // 9: İY KG Var
+    tr.appendChild(buildOddCell('İY KGV', o.iyKgVar, mv.iyKgVar));
+
+    // 10: Şike / Benzerlik
     const tdSig = document.createElement('td');
     tdSig.dataset.label = 'Şike / Benzerlik';
-    tdSig.dataset.value = m.analysis?.bestSimilarity ?? 0;
+    tdSig.dataset.value = m.analysis?.signals?.length ? 100 + m.analysis.signals.length : m.analysis?.bestSimilarity ?? 0;
     if (m.analysis?.signals?.length) {
-      const badge = document.createElement('span');
-      badge.className = 'signal-tag';
-      badge.textContent = m.analysis.signals[0].label;
-      tdSig.appendChild(badge);
+      const wrap = document.createElement('div');
+      wrap.className = 'signal-list';
+      for (const sig of m.analysis.signals) {
+        const badge = document.createElement('span');
+        badge.className = 'signal-tag';
+        badge.textContent = sig.label;
+        if (sig.hint) badge.title = sig.hint;
+        wrap.appendChild(badge);
+      }
       if (m.analysis.keptViaLock) {
         const lock = document.createElement('span');
         lock.className = 'lock-tag';
-        lock.textContent = '🔒 Oran değişti (korundu)';
-        tdSig.appendChild(lock);
+        lock.textContent = '🔒 Korundu';
+        wrap.appendChild(lock);
       }
+      tdSig.appendChild(wrap);
     } else {
       const span = document.createElement('span');
       span.className = 'sim-muted';
@@ -354,6 +377,7 @@ function openMatchModal(m) {
     ['2.5 Üst', o.ust25, mv.ust25],
     ['4.5 Üst', o.ust45, null],
     ['KG Var', o.kgVar, mv.kgVar],
+    ['İY KG Var', o.iyKgVar, mv.iyKgVar],
   ];
   for (const [label, val, move] of items) {
     const box = document.createElement('div');
@@ -612,7 +636,7 @@ els.refreshBtn.addEventListener('click', refreshFromMackolik);
 
 const LOCAL_TRACK_KEY = 'nesine_radar_track_v1';
 const LOCAL_NB_KEY = 'nesine_radar_custom_nb_v1';
-const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar'];
+const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar', 'iyKgVar'];
 
 function loadLocalTrack() {
   try {

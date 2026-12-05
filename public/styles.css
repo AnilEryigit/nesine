@@ -593,6 +593,13 @@ tbody th {
   border: 1px solid var(--signal-border);
 }
 
+.signal-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+
 .sim-muted {
   color: var(--muted);
   font-size: 0.8rem;

@@ -21,6 +21,9 @@ function buildEnrichedMatches(cache) {
         msX: o.msX,
         ms2: o.ms2,
         plus6: o.plus6,
+        ust25: o.ust25,
+        kgVar: o.kgVar,
+        iyKgVar: o.iyKgVar,
       },
       notebook
     );

@@ -81,6 +81,10 @@
         <button type="button" class="chip is-active" data-preset="all">Tümü</button>
         <button type="button" class="chip" data-preset="190">1.90 - 2.00 Şikesi</button>
         <button type="button" class="chip" data-preset="210">Çalışan Oranlar (2.03 - 2.20)</button>
+        <button type="button" class="chip" data-preset="iy15">İY 1.5 Üst Şikesi</button>
+        <button type="button" class="chip" data-preset="kgv400">4.00-4.70 → KG Var</button>
+        <button type="button" class="chip" data-preset="ust25kgv">2.5 Üst ≈ KG Var</button>
+        <button type="button" class="chip" data-preset="teamgoals">1.20-1.30 İY / 1.40-1.50 +2 Gol</button>
         <button type="button" class="chip" data-preset="plus6">+6 Oranı Olanlar</button>
         <button type="button" class="chip" data-preset="moved">📉📈 Oranı Değişenler</button>
       </div>
@@ -160,13 +164,16 @@
                 <button type="button" class="sort-btn" data-col="8">KG Var</button>
               </th>
               <th scope="col" data-type="number">
-                <button type="button" class="sort-btn" data-col="9">Şike / Benzerlik</button>
+                <button type="button" class="sort-btn" data-col="9">İY KGV</button>
+              </th>
+              <th scope="col" data-type="number">
+                <button type="button" class="sort-btn" data-col="10">Şike / Benzerlik</button>
               </th>
             </tr>
           </thead>
           <tbody id="bulletinBody">
             <tr>
-              <td colspan="10" class="empty-cell">Maçkolik Nesine verileri yükleniyor...</td>
+              <td colspan="11" class="empty-cell">Nesine verileri yükleniyor...</td>
             </tr>
           </tbody>
         </table>
