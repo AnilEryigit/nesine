@@ -1,3 +1,7 @@
 name = "nesine-oran-radar"
 compatibility_date = "2026-11-01"
 pages_build_output_dir = "public"
+
+[[kv_namespaces]]
+binding = "OPENING_KV"
+id = "c49896dacfba4af790abb0e1fd0f8d20"
