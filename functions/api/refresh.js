@@ -1,15 +1,15 @@
 import { fetchNesineLivePayload } from '../_lib/engine.js';
 
-export async function onRequestPost({ request, waitUntil }) {
+export async function onRequestPost({ request, env, waitUntil }) {
   try {
-    const payload = await fetchNesineLivePayload();
+    const payload = await fetchNesineLivePayload(env);
     const res = new Response(JSON.stringify(payload), {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=45',
       },
     });
-    const cacheKey = new Request(new URL('/api/__nesine_cache_v1', request.url).toString());
+    const cacheKey = new Request(new URL('/api/__nesine_cache_v2', request.url).toString());
     waitUntil(caches.default.put(cacheKey, res.clone()));
     return res;
   } catch (err) {

@@ -733,13 +733,14 @@ function mergeClientTracking(matches) {
 }
 
 function applyMatchesPayload(data) {
-  state.matches = mergeClientTracking(data.matches || []);
+  // When Cloudflare KV is active server-side, trust the shared server opening lock directly
+  state.matches = data.kvActive ? data.matches || [] : mergeClientTracking(data.matches || []);
   state.lastSync = data.lastSync;
   els.statTotal.textContent = String(data.total ?? state.matches.length);
   const sigCount = state.matches.filter((m) => m.analysis?.isSignal).length;
   els.statSignals.textContent = String(sigCount);
   els.tabSignalCount.textContent = String(sigCount);
-  els.syncStatus.textContent = fmtSyncTime(data.lastSync);
+  els.syncStatus.textContent = `${fmtSyncTime(data.lastSync)}${data.kvActive ? ' • KV Kilitli' : ''}`;
   renderDateChips();
   renderBulletinTable();
 }

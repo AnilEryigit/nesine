@@ -1,4 +1,6 @@
 const NESINE_FULL_URL = 'https://bulten.nesine.com/api/bulten/getprebultenfull';
+const KV_STORE_KEY = 'opening_store_v1';
+const TRACKED_FIELDS = ['ms1', 'msX', 'ms2', 'plus6', 'ust25', 'kgVar', 'iyKgVar'];
 
 export const NOTEBOOK_MATCHES = [
   { id: 'nb-1', group: '1.90 - 2.00', match: 'Watford - Wolverhampton', ms1: 1.98, msX: 3.22, ms2: 2.77, plus6: 8.61, score: '4-2', iyms: '', note: '2' },
@@ -221,7 +223,46 @@ function extractMarkets(maList) {
   return { ms1, msX, ms2, alt25, ust25, plus6, ust45, kgVar, iyKgVar };
 }
 
-export async function fetchNesineLivePayload() {
+function computeMovements(initialOdds, currentOdds) {
+  const movements = {};
+  let hasMovement = false;
+
+  for (const field of TRACKED_FIELDS) {
+    const from = initialOdds?.[field] ?? null;
+    const to = currentOdds?.[field] ?? null;
+    if (from !== null && to !== null) {
+      const diff = Number((to - from).toFixed(2));
+      if (Math.abs(diff) >= 0.01) {
+        movements[field] = {
+          from,
+          to,
+          delta: diff,
+          dir: diff > 0 ? 'up' : 'down',
+        };
+        hasMovement = true;
+      }
+    }
+  }
+
+  return { movements, hasMovement };
+}
+
+export async function fetchNesineLivePayload(env) {
+  const kv = env?.OPENING_KV || null;
+  let store = {};
+  let dirty = false;
+
+  if (kv) {
+    try {
+      const saved = await kv.get(KV_STORE_KEY, 'json');
+      if (saved && typeof saved === 'object') {
+        store = saved;
+      }
+    } catch {
+      store = {};
+    }
+  }
+
   const res = await fetch(NESINE_FULL_URL, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
@@ -252,22 +293,90 @@ export async function fetchNesineLivePayload() {
     const odds = extractMarkets(e.MA);
     if (!odds.ms1 && !odds.msX && !odds.ms2) continue;
 
+    const key = String(e.C);
+    const liveAnalysis = analyzeMatch(odds);
+
+    let initialOdds = odds;
+    let lockedSignals = liveAnalysis.signals;
+    let openingAnalysis = liveAnalysis;
+
+    if (kv) {
+      let rec = store[key];
+      if (!rec) {
+        rec = {
+          utcMs: e.ESD,
+          initialOdds: { ...odds },
+          lockedSignals: liveAnalysis.signals,
+        };
+        store[key] = rec;
+        dirty = true;
+      } else {
+        for (const f of TRACKED_FIELDS) {
+          if (rec.initialOdds[f] == null && odds[f] != null) {
+            rec.initialOdds[f] = odds[f];
+            dirty = true;
+          }
+        }
+        if (rec.utcMs !== e.ESD) {
+          rec.utcMs = e.ESD;
+        }
+        // Re-evaluate strictly on locked opening odds so updated rules apply to stored openings
+        const reEval = analyzeMatch(rec.initialOdds);
+        if (!Array.isArray(rec.lockedSignals) || rec.lockedSignals.some((s) => !s.strategy)) {
+          rec.lockedSignals = reEval.signals;
+          dirty = true;
+        }
+        openingAnalysis = reEval;
+      }
+      initialOdds = rec.initialOdds;
+      lockedSignals = rec.lockedSignals;
+    }
+
+    const { movements, hasMovement } = computeMovements(initialOdds, odds);
+    const keptViaLock = lockedSignals.length > 0 && liveAnalysis.signals.length === 0;
+
     const lg = leagueMap.get(e.LC) || { name: '-', cc: '' };
     const leagueLabel = lg.cc ? `${lg.cc} • ${lg.name}` : lg.name;
-    const analysis = analyzeMatch(odds);
 
     matches.push({
-      key: String(e.C),
-      iddaaCode: String(e.C),
+      key,
+      iddaaCode: key,
       utcMs: e.ESD,
       dateStr: utcMsToIstanbulDateStr(e.ESD),
       league: leagueLabel,
       mbs: e.EMBS ? String(e.EMBS) : '-',
       home: e.HN,
       away: e.AN,
+      initialOdds,
       odds,
-      analysis,
+      movements,
+      hasMovement,
+      lockedSignals,
+      analysis: {
+        ...openingAnalysis,
+        signals: lockedSignals,
+        isSignal: lockedSignals.length > 0,
+        keptViaLock,
+      },
     });
+  }
+
+  // Prune finished matches (>6h past kickoff) from KV store
+  if (kv) {
+    const cutoff = nowMs - 6 * 3600 * 1000;
+    for (const k of Object.keys(store)) {
+      if (store[k]?.utcMs && store[k].utcMs < cutoff) {
+        delete store[k];
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      try {
+        await kv.put(KV_STORE_KEY, JSON.stringify(store));
+      } catch {
+        // ignore transient KV write errors
+      }
+    }
   }
 
   matches.sort((a, b) => (a.utcMs || 0) - (b.utcMs || 0));
@@ -275,6 +384,7 @@ export async function fetchNesineLivePayload() {
   return {
     lastSync: new Date().toISOString(),
     dateScope: 'all',
+    kvActive: Boolean(kv),
     total: matches.length,
     signalCount: matches.filter((m) => m.analysis.isSignal).length,
     matches,
