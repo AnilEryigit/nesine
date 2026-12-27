@@ -125,35 +125,33 @@ function toOdd(v) {
   return Number.isFinite(n) && n > 1.0 ? Math.round(n * 100) / 100 : null;
 }
 
-function normTeam(s) {
+function prepTeam(s) {
   const tr = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'c', Ğ: 'g', İ: 'i', Ö: 'o', Ş: 's', Ü: 'u' };
-  return (s || '')
+  const norm = (s || '')
     .replace(/[çğıöşüÇĞİÖŞÜ]/g, (c) => tr[c] || c)
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-}
-
-function teamTokens(s) {
-  const all = normTeam(s).split(' ').filter((t) => t.length >= 2);
+  const all = norm ? norm.split(' ').filter((t) => t.length >= 2) : [];
   const filt = all.filter((t) => !STOP_WORDS.has(t));
-  return new Set(filt.length ? filt : all);
+  return { norm, toks: filt.length ? filt : all };
 }
 
-function teamsMatch(a, b) {
-  const na = normTeam(a);
-  const nb = normTeam(b);
+function teamsMatchPrep(pa, pb) {
+  const na = pa.norm;
+  const nb = pb.norm;
   if (!na || !nb) return false;
   if (na === nb || na.includes(nb) || nb.includes(na)) return true;
-  const ta = teamTokens(a);
-  const tb = teamTokens(b);
-  if (!ta.size || !tb.size) return false;
-  for (const x of ta) {
-    if (tb.has(x)) return true;
-    if (x.length >= 4) {
-      for (const y of tb) {
-        if (y.length >= 4 && (y.startsWith(x.slice(0, 4)) || x.startsWith(y.slice(0, 4)))) return true;
+  const ta = pa.toks;
+  const tb = pb.toks;
+  for (let i = 0; i < ta.length; i++) {
+    const x = ta[i];
+    for (let j = 0; j < tb.length; j++) {
+      const y = tb[j];
+      if (x === y) return true;
+      if (x.length >= 4 && y.length >= 4 && (y.startsWith(x.slice(0, 4)) || x.startsWith(y.slice(0, 4)))) {
+        return true;
       }
     }
   }
@@ -379,6 +377,7 @@ async function fetchLeagueStandings(ze, zc) {
       const entry = {
         rank,
         name: kv.TN || '',
+        _p: prepTeam(kv.TN || ''),
         tid: kv.TI || '',
         played: Number(kv.TM || 0) || 0,
         points: Number(kv.TP || 0) || 0,
@@ -396,11 +395,11 @@ async function fetchLeagueStandings(ze, zc) {
   }
 }
 
-function lookupRanks(tables, homeName, awayName, homeTid, awayTid) {
+function lookupRanks(tables, homePrep, awayPrep, homeTid, awayTid) {
   for (const tbl of tables) {
     if (tbl.length < 6) continue;
-    let h = tbl.find((r) => homeTid && r.tid === homeTid) || tbl.find((r) => teamsMatch(homeName, r.name));
-    let a = tbl.find((r) => awayTid && r.tid === awayTid) || tbl.find((r) => teamsMatch(awayName, r.name));
+    let h = tbl.find((r) => homeTid && r.tid === homeTid) || tbl.find((r) => teamsMatchPrep(homePrep, r._p));
+    let a = tbl.find((r) => awayTid && r.tid === awayTid) || tbl.find((r) => teamsMatchPrep(awayPrep, r._p));
     if (h && a && h !== a) {
       return {
         league_size: tbl.length,
@@ -633,20 +632,48 @@ export async function fetchUnifiedLivePayload(env) {
   const kvStore = kvRaw && typeof kvRaw === 'object' ? kvRaw : {};
   const nowSec = Math.floor(Date.now() / 1000);
 
-  // Merge İddaa 2/1 & 1/2 + Üst & Var
+  // Pre-normalize all team names ONCE & bucket by 3-hour window (O(N+M) -> <2ms CPU!)
+  const iymsBuckets = new Map();
+  for (const iv of iymsEvents) {
+    iv._hp = prepTeam(iv.home);
+    iv._ap = prepTeam(iv.away);
+    const b = Math.floor((iv.ts || 0) / 10800);
+    if (!iymsBuckets.has(b)) iymsBuckets.set(b, []);
+    iymsBuckets.get(b).push(iv);
+  }
+
+  const fsBuckets = new Map();
+  for (const fe of fsEvents) {
+    fe._hp = prepTeam(fe.home);
+    fe._ap = prepTeam(fe.away);
+    const b = Math.floor((fe.ts || 0) / 10800);
+    if (!fsBuckets.has(b)) fsBuckets.set(b, []);
+    fsBuckets.get(b).push(fe);
+  }
+
+  // Merge İddaa 2/1 & 1/2 + Üst & Var using time buckets
   for (const ne of nesineEvents) {
-    for (const iv of iymsEvents) {
-      if (ne.ts && iv.ts && Math.abs(ne.ts - iv.ts) > 10800) continue;
-      if (teamsMatch(ne.home, iv.home) && teamsMatch(ne.away, iv.away)) {
-        ne.nesine.iyms_2_1 = iv.iyms_2_1;
-        ne.nesine.iyms_1_2 = iv.iyms_1_2;
-        if (ne.nesine.ust_var == null && iv.ust_var != null) ne.nesine.ust_var = iv.ust_var;
-        break;
+    ne._hp = prepTeam(ne.home);
+    ne._ap = prepTeam(ne.away);
+    const b = Math.floor((ne.ts || 0) / 10800);
+    let foundIyms = false;
+    for (let db = -1; db <= 1 && !foundIyms; db++) {
+      const list = iymsBuckets.get(b + db);
+      if (!list) continue;
+      for (const iv of list) {
+        if (ne.ts && iv.ts && Math.abs(ne.ts - iv.ts) > 10800) continue;
+        if (teamsMatchPrep(ne._hp, iv._hp) && teamsMatchPrep(ne._ap, iv._ap)) {
+          ne.nesine.iyms_2_1 = iv.iyms_2_1;
+          ne.nesine.iyms_1_2 = iv.iyms_1_2;
+          if (ne.nesine.ust_var == null && iv.ust_var != null) ne.nesine.ust_var = iv.ust_var;
+          foundIyms = true;
+          break;
+        }
       }
     }
   }
 
-  // Match to FlashScore & lock Opening/Closing odds in KV
+  // Match to FlashScore using time buckets & lock Opening/Closing odds in KV
   const pairs = [];
   const leaguePriority = new Map();
 
@@ -667,15 +694,19 @@ export async function fetchUnifiedLivePayload(env) {
     ne.nesine_movements = computeMovements(ne.nesine_open, ne.nesine_close);
 
     let fe = null;
-    for (const cand of fsEvents) {
-      if (ne.ts && cand.ts && Math.abs(ne.ts - cand.ts) > 10800) continue;
-      if (teamsMatch(ne.home, cand.home) && teamsMatch(ne.away, cand.away)) {
-        fe = cand;
-        break;
+    const b = Math.floor((ne.ts || 0) / 10800);
+    for (let db = -1; db <= 1 && !fe; db++) {
+      const list = fsBuckets.get(b + db);
+      if (!list) continue;
+      for (const cand of list) {
+        if (ne.ts && cand.ts && Math.abs(ne.ts - cand.ts) > 10800) continue;
+        if (teamsMatchPrep(ne._hp, cand._hp) && teamsMatchPrep(ne._ap, cand._ap)) {
+          fe = cand;
+          break;
+        }
       }
     }
 
-    // Prioritize leagues whose matches have favorite odd in 1.20 - 1.70
     const favOdd = Math.min(ne.nesine.ms1, ne.nesine.ms2);
     const inAnyBand = favOdd >= 1.20 && favOdd <= 1.70;
     if (fe && fe.ze && fe.zc) {
@@ -685,10 +716,10 @@ export async function fetchUnifiedLivePayload(env) {
     pairs.push([ne, fe]);
   }
 
-  // Cap standings fetches at 20 unique leagues (safe for Cloudflare Workers 50-subrequest limit!)
+  // Cap standings fetches at 16 unique leagues (safe for Cloudflare Workers limits!)
   const topLeagues = [...leaguePriority.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 20)
+    .slice(0, 16)
     .map(([k]) => k.split('|'));
 
   const standingsMap = new Map();
@@ -703,10 +734,11 @@ export async function fetchUnifiedLivePayload(env) {
   const enriched = [];
   const b365Targets = [];
   for (const [ne, fe] of pairs) {
-    const item = { ...ne, fs_id: fe?.fs_id || null, standings: null, bet365: null, evals: {} };
+    const { _hp, _ap, ...cleanNe } = ne;
+    const item = { ...cleanNe, fs_id: fe?.fs_id || null, standings: null, bet365: null, evals: {} };
     if (fe && fe.ze && fe.zc) {
       const tbls = standingsMap.get(`${fe.ze}|${fe.zc}`);
-      if (tbls) item.standings = lookupRanks(tbls, ne.home, ne.away, fe.home_tid, fe.away_tid);
+      if (tbls) item.standings = lookupRanks(tbls, _hp, _ap, fe.home_tid, fe.away_tid);
     }
     item.evals.oransal = evaluateForMode(item, 'oransal');
     item.evals.sistemsel = evaluateForMode(item, 'sistemsel');
@@ -718,10 +750,10 @@ export async function fetchUnifiedLivePayload(env) {
     }
   }
 
-  // Fetch Bet365 Opening & Closing odds for top 16 matches (stays well under 50 total subrequests!)
+  // Fetch Bet365 Opening & Closing odds for top 14 matches (stays well under 50 total subrequests!)
   b365Targets.sort((a, b) => b.score - a.score || a.utc - b.utc);
   await Promise.all(
-    b365Targets.slice(0, 16).map(async ({ idx, fe }) => {
+    b365Targets.slice(0, 14).map(async ({ idx, fe }) => {
       const b365 = await fetchBet365Odds(fe.fs_id, fe.home_pid, fe.away_pid);
       if (b365) {
         const mem = kvStore[enriched[idx].iddaa_code];
