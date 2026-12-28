@@ -3,18 +3,17 @@
  * Zero old Biyolist / 6-rule strategies. Persists Opening/Closing odds in Cloudflare KV (OPENING_KV).
  */
 
-const NESINE_FULL_URL = 'https://bulten.nesine.com/api/bulten/getprebultenfull';
-const IDDAA_IYMS_URL = 'https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0';
+const IDDAA_EVENTS_URL = 'https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=0&version=0';
 const KV_STORE_KEY = 'opening_store_v3_os';
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const NESINE_HEADERS = {
+const IDDAA_HEADERS = {
   'User-Agent': UA,
-  Accept: 'application/json, text/plain, */*',
-  Referer: 'https://www.nesine.com/iddaa',
-  Origin: 'https://www.nesine.com',
+  Accept: 'application/json',
+  Origin: 'https://www.iddaa.com',
+  Referer: 'https://www.iddaa.com/program/futbol',
 };
 const FS_HEADERS = { 'User-Agent': UA, 'x-fsign': 'SW9D1eZo' };
 const GQL_HEADERS = {
@@ -199,106 +198,72 @@ function computeMovements(openO, closeO) {
 }
 
 function formatIstanbulDateTime(utcMs) {
-  const dt = new Date(utcMs);
-  const date = new Intl.DateTimeFormat('tr-TR', {
-    timeZone: 'Europe/Istanbul',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(dt);
-  const time = new Intl.DateTimeFormat('tr-TR', {
-    timeZone: 'Europe/Istanbul',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(dt);
-  return { date, time };
+  // Pure arithmetic UTC+3 (zero Intl.DateTimeFormat overhead on Cloudflare Workers)
+  const d = new Date(utcMs + 10800000);
+  const pad = (n) => (n < 10 ? '0' + n : String(n));
+  return {
+    date: `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}`,
+    time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
+  };
 }
 
 async function fetchNesineEvents() {
-  const res = await fetch(NESINE_FULL_URL, { headers: NESINE_HEADERS });
-  if (!res.ok) throw new Error(`Nesine API HTTP ${res.status}`);
+  // Uses official İddaa/Nesine central feed (~780KB vs 4.2MB prebultenfull) — exact same 1/X/2, Üst&Var, 2/1 & 1/2 odds
+  const res = await fetch(IDDAA_EVENTS_URL, { headers: IDDAA_HEADERS });
+  if (!res.ok) throw new Error(`İddaa/Nesine API HTTP ${res.status}`);
   const data = await res.json();
-  const events = data?.sg?.EA || [];
-  const leagues = data?.sg?.LA || [];
-  const leagueMap = new Map();
-  for (const l of leagues) {
-    leagueMap.set(l.LID, l.CC ? `${l.CC} • ${l.N || '-'}` : l.N || '-');
-  }
+  const events = data?.data?.events || [];
 
-  const nowMs = Date.now();
+  const nowSec = Math.floor(Date.now() / 1000);
   const out = [];
-  for (const e of events) {
-    if (e.TYPE !== 1 || !e.ESD || e.ESD <= nowMs) continue;
-    if (!e.HN || !e.AN || !Array.isArray(e.MA) || !e.MA.length) continue;
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    if (e.sid !== 1) continue;
+    const ts = Number(e.d || 0);
+    if (!ts || ts <= nowSec) continue;
+    if (!e.hn || !e.an || !Array.isArray(e.m) || !e.m.length) continue;
 
-    let ms1 = null, msX = null, ms2 = null, ust25 = null, kgVar = null, ustVar = null;
-    for (const m of e.MA) {
-      const oca = m.OCA || [];
-      const byN = (n) => toOdd(oca.find((o) => o.N === n)?.O);
-      if (m.MTID === 1) {
-        ms1 = byN(1); msX = byN(2); ms2 = byN(3);
-      } else if (m.MTID === 12 && m.SOV === 2.5) {
-        ust25 = byN(2);
-      } else if (m.MTID === 38) {
-        kgVar = byN(1);
-      } else if (m.MTID === 446 && m.SOV === 2.5) {
-        ustVar = byN(2);
+    let ms1 = null, msX = null, ms2 = null, ustVar = null, iy21 = null, iy12 = null;
+    const markets = e.m;
+    for (let j = 0; j < markets.length; j++) {
+      const m = markets[j];
+      const opts = m.o;
+      if (!Array.isArray(opts)) continue;
+      if (m.t === 1 && m.st === 1) {
+        for (let k = 0; k < opts.length; k++) {
+          const n = opts[k].n;
+          if (n === '1') ms1 = toOdd(opts[k].odd);
+          else if (n === '0' || n === 'X') msX = toOdd(opts[k].odd);
+          else if (n === '2') ms2 = toOdd(opts[k].odd);
+        }
+      } else {
+        for (let k = 0; k < opts.length; k++) {
+          const n = opts[k].n;
+          if (n === 'Üst ve Var') ustVar = toOdd(opts[k].odd);
+          else if (n === '2/1') iy21 = toOdd(opts[k].odd);
+          else if (n === '1/2') iy12 = toOdd(opts[k].odd);
+        }
       }
     }
     if (!ms1 || !msX || !ms2) continue;
 
-    const { date, time } = formatIstanbulDateTime(e.ESD);
+    const utcMs = ts * 1000;
+    const { date, time } = formatIstanbulDateTime(utcMs);
     out.push({
-      iddaa_code: String(e.C || ''),
-      utc_ms: Number(e.ESD),
-      ts: Math.floor(Number(e.ESD) / 1000),
+      iddaa_code: String(e.i || ''),
+      utc_ms: utcMs,
+      ts,
       date,
       time,
-      league: leagueMap.get(e.LC) || '-',
-      mbs: e.EMBS ? String(e.EMBS) : '-',
-      home: e.HN,
-      away: e.AN,
-      nesine: { ms1, msX, ms2, ust25, kgVar, ust_var: ustVar, iyms_2_1: null, iyms_1_2: null },
+      league: 'İddaa Futbol',
+      mbs: e.mbc ? String(e.mbc) : '-',
+      home: e.hn,
+      away: e.an,
+      nesine: { ms1, msX, ms2, ust_var: ustVar, iyms_2_1: iy21, iyms_1_2: iy12 },
     });
   }
   out.sort((a, b) => a.utc_ms - b.utc_ms);
   return out;
-}
-
-async function fetchIddaaIymsOdds() {
-  try {
-    const res = await fetch(IDDAA_IYMS_URL, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const out = [];
-    for (const ev of data?.data?.events || []) {
-      if (ev.sid !== 1) continue;
-      let iy21 = null, iy12 = null, ustVar = null;
-      for (const m of ev.m || []) {
-        const omap = {};
-        for (const o of m.o || []) omap[o.n] = toOdd(o.odd);
-        if (omap['1/2'] && omap['2/1']) {
-          iy21 = omap['2/1'];
-          iy12 = omap['1/2'];
-        }
-        if (omap['Üst ve Var']) ustVar = omap['Üst ve Var'];
-      }
-      if (iy21 || iy12 || ustVar) {
-        out.push({
-          ts: Number(ev.d || 0),
-          home: ev.hn || '',
-          away: ev.an || '',
-          iyms_2_1: iy21,
-          iyms_1_2: iy12,
-          ust_var: ustVar,
-        });
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
 }
 
 async function fetchFlashScoreSchedule() {
@@ -314,6 +279,7 @@ async function fetchFlashScoreSchedule() {
     for (let i = 1; i < blocks.length; i++) {
       const parts = blocks[i].split('~AA÷');
       const header = parts[0].split('¬');
+      const lgName = header[0] || 'İddaa Futbol';
       const hkv = {};
       for (let h = 1; h < header.length; h++) {
         const idx = header[h].indexOf('÷');
@@ -338,6 +304,7 @@ async function fetchFlashScoreSchedule() {
         results.push({
           fs_id: eid,
           ts: Number(kv.AD || 0),
+          league: lgName,
           ze,
           zc,
           home,
@@ -622,9 +589,8 @@ function buildCoupons(matches, modeKey) {
 
 export async function fetchUnifiedLivePayload(env) {
   const t0 = Date.now();
-  const [nesineEvents, iymsEvents, fsEvents, kvRaw] = await Promise.all([
+  const [nesineEvents, fsEvents, kvRaw] = await Promise.all([
     fetchNesineEvents(),
-    fetchIddaaIymsOdds(),
     fetchFlashScoreSchedule(),
     env?.OPENING_KV ? env.OPENING_KV.get(KV_STORE_KEY, 'json').catch(() => ({})) : Promise.resolve({}),
   ]);
@@ -632,18 +598,10 @@ export async function fetchUnifiedLivePayload(env) {
   const kvStore = kvRaw && typeof kvRaw === 'object' ? kvRaw : {};
   const nowSec = Math.floor(Date.now() / 1000);
 
-  // Pre-normalize all team names ONCE & bucket by 3-hour window (O(N+M) -> <2ms CPU!)
-  const iymsBuckets = new Map();
-  for (const iv of iymsEvents) {
-    iv._hp = prepTeam(iv.home);
-    iv._ap = prepTeam(iv.away);
-    const b = Math.floor((iv.ts || 0) / 10800);
-    if (!iymsBuckets.has(b)) iymsBuckets.set(b, []);
-    iymsBuckets.get(b).push(iv);
-  }
-
+  // Pre-normalize all FlashScore team names ONCE & bucket by 3-hour window
   const fsBuckets = new Map();
-  for (const fe of fsEvents) {
+  for (let i = 0; i < fsEvents.length; i++) {
+    const fe = fsEvents[i];
     fe._hp = prepTeam(fe.home);
     fe._ap = prepTeam(fe.away);
     const b = Math.floor((fe.ts || 0) / 10800);
@@ -651,33 +609,14 @@ export async function fetchUnifiedLivePayload(env) {
     fsBuckets.get(b).push(fe);
   }
 
-  // Merge İddaa 2/1 & 1/2 + Üst & Var using time buckets
-  for (const ne of nesineEvents) {
-    ne._hp = prepTeam(ne.home);
-    ne._ap = prepTeam(ne.away);
-    const b = Math.floor((ne.ts || 0) / 10800);
-    let foundIyms = false;
-    for (let db = -1; db <= 1 && !foundIyms; db++) {
-      const list = iymsBuckets.get(b + db);
-      if (!list) continue;
-      for (const iv of list) {
-        if (ne.ts && iv.ts && Math.abs(ne.ts - iv.ts) > 10800) continue;
-        if (teamsMatchPrep(ne._hp, iv._hp) && teamsMatchPrep(ne._ap, iv._ap)) {
-          ne.nesine.iyms_2_1 = iv.iyms_2_1;
-          ne.nesine.iyms_1_2 = iv.iyms_1_2;
-          if (ne.nesine.ust_var == null && iv.ust_var != null) ne.nesine.ust_var = iv.ust_var;
-          foundIyms = true;
-          break;
-        }
-      }
-    }
-  }
-
   // Match to FlashScore using time buckets & lock Opening/Closing odds in KV
   const pairs = [];
   const leaguePriority = new Map();
 
-  for (const ne of nesineEvents) {
+  for (let i = 0; i < nesineEvents.length; i++) {
+    const ne = nesineEvents[i];
+    ne._hp = prepTeam(ne.home);
+    ne._ap = prepTeam(ne.away);
     const code = ne.iddaa_code;
     let mem = kvStore[code];
     if (!mem) {
@@ -698,7 +637,8 @@ export async function fetchUnifiedLivePayload(env) {
     for (let db = -1; db <= 1 && !fe; db++) {
       const list = fsBuckets.get(b + db);
       if (!list) continue;
-      for (const cand of list) {
+      for (let j = 0; j < list.length; j++) {
+        const cand = list[j];
         if (ne.ts && cand.ts && Math.abs(ne.ts - cand.ts) > 10800) continue;
         if (teamsMatchPrep(ne._hp, cand._hp) && teamsMatchPrep(ne._ap, cand._ap)) {
           fe = cand;
@@ -706,6 +646,7 @@ export async function fetchUnifiedLivePayload(env) {
         }
       }
     }
+    if (fe && fe.league) ne.league = fe.league;
 
     const favOdd = Math.min(ne.nesine.ms1, ne.nesine.ms2);
     const inAnyBand = favOdd >= 1.20 && favOdd <= 1.70;
