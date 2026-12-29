@@ -563,6 +563,42 @@
     });
   }
 
+  async function enrichBet365InBatches() {
+    const matches = state.live.data?.matches || [];
+    const targets = matches
+      .filter((m) => m.fs_id && !m.bet365 && Math.max(m.evals.oransal.score, m.evals.sistemsel.score) >= 40)
+      .sort((a, b) => Math.max(b.evals.oransal.score, b.evals.sistemsel.score) - Math.max(a.evals.oransal.score, a.evals.sistemsel.score))
+      .slice(0, 12);
+
+    for (let i = 0; i < targets.length; i += 3) {
+      const chunk = targets.slice(i, i + 3);
+      const q = chunk.map((m) => `${m.fs_id}:${m.fs_home_pid || ''}:${m.fs_away_pid || ''}:${m.iddaa_code}`).join(',');
+      try {
+        const res = await fetch(`/api/bet365?q=${encodeURIComponent(q)}`);
+        if (!res.ok) continue;
+        const map = await res.json();
+        let updated = false;
+        for (const m of chunk) {
+          if (map[m.iddaa_code]) {
+            m.bet365 = map[m.iddaa_code];
+            updated = true;
+          }
+        }
+        if (updated && state.live.data?.summaries) {
+          const cnt = matches.filter((x) => x.bet365).length;
+          const mvCnt = matches.filter((x) => Object.keys(x.bet365?.movements || {}).length > 0).length;
+          state.live.data.summaries.oransal.with_bet365 = cnt;
+          state.live.data.summaries.sistemsel.with_bet365 = cnt;
+          state.live.data.summaries.oransal.moved_bet365 = mvCnt;
+          state.live.data.summaries.sistemsel.moved_bet365 = mvCnt;
+          renderLiveRadar();
+        }
+      } catch {
+        // ignore single batch failure
+      }
+    }
+  }
+
   async function fetchLive(force = false, silent = false) {
     if (!silent) { state.live.loading = true; state.live.error = null; renderLiveRadar(); }
     try {
@@ -572,6 +608,9 @@
       if (json.error) throw new Error(json.error);
       state.live.data = json;
       state.live.countdown = POLL_SEC;
+      renderHeader();
+      renderLiveRadar();
+      enrichBet365InBatches();
     } catch (err) {
       if (!silent) state.live.error = err.message || 'Bağlantı hatası';
     } finally {

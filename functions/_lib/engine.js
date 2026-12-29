@@ -657,10 +657,10 @@ export async function fetchUnifiedLivePayload(env) {
     pairs.push([ne, fe]);
   }
 
-  // Cap standings fetches at 16 unique leagues (safe for Cloudflare Workers limits!)
+  // Cap standings fetches at 12 unique leagues (keeps CF Worker CPU well under 10ms limit!)
   const topLeagues = [...leaguePriority.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 16)
+    .slice(0, 12)
     .map(([k]) => k.split('|'));
 
   const standingsMap = new Map();
@@ -671,42 +671,30 @@ export async function fetchUnifiedLivePayload(env) {
     })
   );
 
-  // Evaluate both Oransal and Sistemsel for every match
+  // Evaluate both Oransal and Sistemsel for every match (Bet365 loaded via lightweight /api/bet365 batches)
   const enriched = [];
-  const b365Targets = [];
-  for (const [ne, fe] of pairs) {
+  for (let i = 0; i < pairs.length; i++) {
+    const [ne, fe] = pairs[i];
     const { _hp, _ap, ...cleanNe } = ne;
-    const item = { ...cleanNe, fs_id: fe?.fs_id || null, standings: null, bet365: null, evals: {} };
+    const mem = kvStore[cleanNe.iddaa_code];
+    const cachedB365 = mem?.bet365_last || null;
+    const item = {
+      ...cleanNe,
+      fs_id: fe?.fs_id || null,
+      fs_home_pid: fe?.home_pid || null,
+      fs_away_pid: fe?.away_pid || null,
+      standings: null,
+      bet365: cachedB365,
+      evals: {},
+    };
     if (fe && fe.ze && fe.zc) {
       const tbls = standingsMap.get(`${fe.ze}|${fe.zc}`);
       if (tbls) item.standings = lookupRanks(tbls, _hp, _ap, fe.home_tid, fe.away_tid);
     }
     item.evals.oransal = evaluateForMode(item, 'oransal');
     item.evals.sistemsel = evaluateForMode(item, 'sistemsel');
-    const bestScore = Math.max(item.evals.oransal.score, item.evals.sistemsel.score);
-    const idx = enriched.length;
     enriched.push(item);
-    if (fe && bestScore >= 40) {
-      b365Targets.push({ idx, fe, score: bestScore, utc: ne.utc_ms });
-    }
   }
-
-  // Fetch Bet365 Opening & Closing odds for top 14 matches (stays well under 50 total subrequests!)
-  b365Targets.sort((a, b) => b.score - a.score || a.utc - b.utc);
-  await Promise.all(
-    b365Targets.slice(0, 14).map(async ({ idx, fe }) => {
-      const b365 = await fetchBet365Odds(fe.fs_id, fe.home_pid, fe.away_pid);
-      if (b365) {
-        const mem = kvStore[enriched[idx].iddaa_code];
-        if (mem) {
-          if (!mem.bet365_open && b365.open) mem.bet365_open = { ...b365.open };
-          else if (mem.bet365_open) b365.open = { ...mem.bet365_open };
-          b365.movements = computeMovements(b365.open, b365.live);
-        }
-        enriched[idx].bet365 = b365;
-      }
-    })
-  );
 
   // Prune old KV entries (> 5 days) & persist
   if (env?.OPENING_KV) {
@@ -761,4 +749,36 @@ export async function fetchUnifiedLivePayload(env) {
     },
     matches: enriched,
   };
+}
+
+export async function fetchBet365Batch(items, env) {
+  // Fetch at most 3 matches per Worker call so CPU stays < 3ms
+  const batch = items.slice(0, 3);
+  const results = {};
+  await Promise.all(
+    batch.map(async ({ fs_id, home_pid, away_pid, code }) => {
+      const b365 = await fetchBet365Odds(fs_id, home_pid, away_pid);
+      if (b365) results[code || fs_id] = b365;
+    })
+  );
+
+  if (env?.OPENING_KV && Object.keys(results).length > 0) {
+    try {
+      const kvRaw = await env.OPENING_KV.get(KV_STORE_KEY, 'json');
+      const kvStore = kvRaw && typeof kvRaw === 'object' ? kvRaw : {};
+      for (const [code, b365] of Object.entries(results)) {
+        const mem = kvStore[code];
+        if (mem) {
+          if (!mem.bet365_open && b365.open) mem.bet365_open = { ...b365.open };
+          else if (mem.bet365_open) b365.open = { ...mem.bet365_open };
+          b365.movements = computeMovements(b365.open, b365.live);
+          mem.bet365_last = b365;
+        }
+      }
+      await env.OPENING_KV.put(KV_STORE_KEY, JSON.stringify(kvStore));
+    } catch {
+      // ignore KV error
+    }
+  }
+  return results;
 }
